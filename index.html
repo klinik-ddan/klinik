@@ -1,0 +1,120 @@
+<!doctype html><html lang="ckb" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>کلینیکی ددان</title>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#eef6f5;color:#12333a;font:16px/1.8 Vazirmatn,Tahoma,sans-serif}
+header{background:#0b7a75;color:#fff;padding:16px;text-align:center;font-size:1.4rem;font-weight:700}
+main{max-width:480px;margin:auto;padding:16px}
+.card{background:#fff;border:1px solid #cfe3e1;border-radius:16px;padding:14px;margin-bottom:12px}
+input,select,button{box-sizing:border-box;width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid #cfe3e1;margin-bottom:10px;background:#fff;color:inherit}
+button,a.b{background:#0b7a75;color:#fff;font-weight:700;cursor:pointer}
+a.b{display:block;text-align:center;border-radius:10px;padding:8px;text-decoration:none;margin-bottom:8px}
+.big{font-size:4rem;color:#0b7a75;text-align:center;font-weight:700}
+.near{background:#ffe9c7}[hidden]{display:none}
+</style></head><body>
+<header>🦷 کلینیکی ددان</header>
+<main>
+<div id="demo" class="card near" hidden>دۆخی تاقیکردنەوە: زانیاری هەڵناگیرێت. <button id="sw">گۆڕین: نەخۆش / کلینیک</button></div>
+<form id="reg" class="card">
+<input id="name" placeholder="ناوی تەواوت" required maxlength="60">
+<input id="phone" placeholder="ژمارەی مۆبایل" inputmode="tel" required maxlength="20">
+<select id="problem"></select>
+<input id="date" type="date" required>
+<select id="time" required></select>
+<button>نۆرە بگرە</button>
+</form>
+<div id="mine" class="card" hidden></div>
+<form id="login" class="card" hidden><input id="email" type="email" placeholder="ئیمەیڵ" required><input id="pass" type="password" placeholder="وشەی نهێنی" required><button>چوونەژوورەوە</button></form>
+<div id="staff" hidden></div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// زانیاری Firebase لێرە دابنێ
+const CONFIG={apiKey:"AIzaSyDewItT6r5HOs9MR8ClRm4eyKESlW2PRwU",authDomain:"klinik-d3256.firebaseapp.com",projectId:"klinik-d3256",appId:"1:937666837545:web:0973571defcaea076f3038"};
+const OPEN=14*60+30, CLOSE=20*60, STEP=30, NEAR=2; // ٢:٣٠ تا ٨ی ئێوارە
+const TYPES={'دەمار بڕین':30,'پڕکردنەوە':30,'دەرهێنان':30,'شوشتن':30,'تێل دانان':30,'تێل توندکردنەوە':30,'تەماشاکردن':30};
+const $=id=>document.getElementById(id), live=!!CONFIG.apiKey;
+let isStaff=location.hash==='#staff', queue=[], people={}, me='me', warned=false, db, auth, stops=[];
+const d=new Date(), today=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+$('date').value=$('date').min=today;
+const el=(t,text,cls)=>{const e=document.createElement(t);e.textContent=text;if(cls)e.className=cls;return e};
+const order=date=>queue.filter(q=>q.date===date).sort((a,b)=>a.start-b.start);
+const clock=m=>(Math.floor(m/60)%12||12)+':'+String(m%60).padStart(2,'0');
+const passed=(date,m)=>{const n=new Date();return date===today&&m<=n.getHours()*60+n.getMinutes()};
+const taken=(date,m,dur)=>queue.some(q=>q.date===date&&m<q.start+q.dur&&q.start<m+dur);
+const slots=(date,start,dur)=>Array.from({length:dur/STEP},(_,i)=>'slots/'+date+'_'+(start+i*STEP));
+for(const[n,t]of Object.entries(TYPES))$('problem').add(new Option(n,n));
+function times(){
+  const date=$('date').value, dur=TYPES[$('problem').value], old=$('time').value;
+  $('time').replaceChildren(new Option('کاتژمێر هەڵبژێرە',''));
+  for(let m=OPEN;m+dur<=CLOSE;m+=STEP){
+    const t=taken(date,m,dur), p=passed(date,m), o=new Option('\u2066'+clock(m)+' - '+clock(m+dur)+'\u2069'+(t?' — گیراوە':p?' — بەسەرچووە':''),m);
+    o.disabled=t||p; $('time').add(o);
+    if(String(m)===old&&!o.disabled)$('time').value=old;
+  }
+}
+$('problem').onchange=$('date').onchange=times;
+const fail=()=>alert('هەڵەیەک ڕوویدا، دووبارە هەوڵ بدەرەوە.');
+function render(){
+  times();
+  $('login').hidden=!(isStaff&&live&&(!auth.currentUser||auth.currentUser.isAnonymous));
+  const q=queue.find(x=>x.id===me);
+  $('reg').hidden=isStaff||!!q; $('mine').hidden=isStaff||!q; $('staff').hidden=!isStaff;
+  if(q){
+    const i=order(q.date).findIndex(x=>x.id===me), near=q.date===today&&i<=NEAR;
+    $('mine').className='card'+(near?' near':'');
+    const b=el('button','هەڵوەشاندنەوەی نۆرە'); b.onclick=()=>remove(me);
+    $('mine').replaceChildren(el('div','ژمارەی نەخۆشەکانی پێش تۆ'),el('div',i,'big'),el('div','بەروار: '+q.date),el('div','کاتژمێر: '+clock(q.start)+' (نزیکەی '+q.dur+' خولەک)'),el('strong',near?'⚠ نۆرەکەت نزیکە، وەرە بۆ کلینیک':'کاتێک نۆرەکەت نزیک بووەوە ئاگادارت دەکەینەوە. تکایە ئەم پەڕەیە دامەخە.'),b);
+    if(near&&!warned){warned=true;navigator.vibrate?.([300,100,300]);if(window.Notification?.permission==='granted')try{new Notification('نۆرەکەت نزیکە')}catch(e){}}
+  }
+  const list=queue.filter(x=>x.date>=today).sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start);
+  $('staff').replaceChildren(...(list.length?list:[null]).map(x=>{
+    if(!x)return el('div','هیچ نەخۆشێک لە سەرەدا نییە','card');
+    const p=people[x.id]||{}, i=order(x.date).indexOf(x), c=el('div','','card'+(x.date===today&&i<=NEAR?' near':''));
+    const w=el('a','ئاگادارکردنەوە بە واتسئاپ','b'), done=el('button','تەواو بوو');
+    w.href='https://wa.me/'+String(p.phone||'').replace(/\D/g,'').replace(/^0/,'964')+'?text='+encodeURIComponent('سڵاو '+(p.name||'')+'، نۆرەکەت نزیکە. '+i+' کەس لە پێشتە.');
+    w.target='_blank'; done.onclick=()=>remove(x.id);
+    c.append(el('strong',p.name||''),el('div',(p.problem||'')+' | '+(p.phone||'')),el('div',x.date+' | '+clock(x.start)+' | '+i+' کەس لە پێشە'),w,done);
+    return c;
+  }));
+}
+function remove(id){
+  const q=queue.find(x=>x.id===id); if(!q)return;
+  if(!live){queue=queue.filter(x=>x.id!==id);warned=false;return render()}
+  const b=db.batch();b.delete(db.doc('queue/'+id));b.delete(db.doc('patients/'+id));slots(q.date,q.start,q.dur).forEach(k=>b.delete(db.doc(k)));b.commit().catch(fail);
+}
+$('reg').onsubmit=e=>{
+  e.preventDefault(); window.Notification?.requestPermission();
+  const phone=$('phone').value.replace(/[٠-٩۰-۹]/g,c=>c.charCodeAt(0)&15).replace(/[\s-]/g,'');
+  if(!/^07\d{9}$/.test(phone)){alert('ژمارەی مۆبایل دەبێت ١١ ڕەقەم بێت و بە 07 دەست پێبکات.');return}
+  const p={name:$('name').value.trim(),phone,problem:$('problem').value}, date=$('date').value, start=+$('time').value, dur=TYPES[p.problem];
+  if(!start||taken(date,start,dur)||passed(date,start)){alert('ئەم کاتە بەردەست نییە، کاتێکی تر هەڵبژێرە.');return render()}
+  warned=false;
+  if(!live){people[me]=p;queue.push({id:me,date,start,dur});return render()}
+  const b=db.batch();b.set(db.doc('patients/'+me),p);b.set(db.doc('queue/'+me),{date,start,dur});
+  slots(date,start,dur).forEach(k=>b.set(db.doc(k),{uid:me}));
+  b.commit().catch(()=>alert('ئەم کاتە ئێستا گیرا، کاتێکی تر هەڵبژێرە.'));
+};
+function listen(){
+  stops.forEach(s=>s());
+  stops=[db.collection('queue').onSnapshot(s=>{queue=s.docs.map(x=>({id:x.id,...x.data()}));render()},fail)];
+  if(isStaff)stops.push(db.collection('patients').onSnapshot(s=>{people={};s.forEach(x=>people[x.id]=x.data());render()},fail));
+}
+addEventListener('hashchange',()=>location.reload());
+if(live){
+  firebase.initializeApp(CONFIG);auth=firebase.auth();db=firebase.firestore();
+  auth.onAuthStateChanged(u=>{
+    if(!u){if(!isStaff)auth.signInAnonymously().catch(fail);return render()}
+    me=u.uid;if(!isStaff||!u.isAnonymous)listen();render();
+  });
+  $('login').onsubmit=e=>{e.preventDefault();auth.signInWithEmailAndPassword($('email').value,$('pass').value).catch(fail)};
+}else{
+  $('demo').hidden=false;
+  ['ئارام','شیلان','هێمن'].forEach((n,i)=>{people['d'+i]={name:n+' (نموونە)',phone:'07500000000',problem:'ئازاری ددان'};queue.push({id:'d'+i,date:today,start:[900,930,960][i],dur:30})});
+  $('sw').onclick=()=>{isStaff=!isStaff;render()};
+  const n=new Date(); if(n.getHours()*60+n.getMinutes()>=CLOSE-30){const t=new Date(d-d.getTimezoneOffset()*6e4+864e5).toISOString().slice(0,10);$('date').value=t;queue.forEach(q=>q.date=t)}
+  render();
+}
+</script></body></html>
